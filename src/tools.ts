@@ -1,6 +1,12 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { betaZodTool } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
+import {
+  computeOrderBookImbalance,
+  rankHyperliquidFundingExtremes,
+  summariseCandleRange,
+  summariseCrossExchangeSpread,
+} from "./analytics.js";
 import { fetchCandles } from "./candles.js";
 import { inspectBase, searchMarkets } from "./markets.js";
 import { fetchExchangeOrderBook, fetchHyperliquidPerps } from "./orderbook.js";
@@ -61,7 +67,7 @@ export function createTickerTool(options: MarketToolOptions = {}) {
         if (s.status === "fulfilled") tickers.push(s.value);
         else errors.push({ exchange, message: errorMessage(s.reason) });
       });
-      return JSON.stringify({ symbol, tickers, errors });
+      return JSON.stringify({ symbol, tickers, summary: summariseCrossExchangeSpread(tickers), errors });
     },
   });
 }
@@ -85,6 +91,7 @@ export function createOrderBookTool(options: MarketToolOptions = {}) {
         market: book.market,
         midPrice: ticker.midPrice,
         spreadBps: ticker.spreadBps,
+        imbalance: computeOrderBookImbalance(book, levels),
         bids: book.bids.slice(0, levels),
         asks: book.asks.slice(0, levels),
         latencyMs: book.latencyMs,
@@ -111,7 +118,7 @@ export function createCandlesTool(options: MarketToolOptions = {}) {
         defaults.timeoutMs,
         exchange,
       );
-      return JSON.stringify({ exchange, symbol, interval: resolved, candles });
+      return JSON.stringify({ exchange, symbol, interval: resolved, summary: summariseCandleRange(candles), candles });
     },
   });
 }
@@ -149,7 +156,7 @@ export function createHyperliquidFundingTool(options: MarketToolOptions = {}) {
     }),
     async run({ coins, limit }) {
       const perps = await withTimeout(fetchHyperliquidPerps(coins, limit ?? 15), defaults.timeoutMs, "hyperliquid");
-      return JSON.stringify({ perps });
+      return JSON.stringify({ perps, summary: rankHyperliquidFundingExtremes(perps) });
     },
   });
 }

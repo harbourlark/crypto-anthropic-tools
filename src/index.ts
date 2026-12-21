@@ -22,4 +22,16 @@ export { fetchMarkets, inspectBase, searchMarkets } from "./markets.js";
 export { EXCHANGE_DESCRIPTORS, fetchExchangeOrderBook, fetchHyperliquidPerps, normalizeBase } from "./orderbook.js";
 export { placeLimitOrder, prepareLimitOrder, submitPreparedOrder, type PlaceLimitOrderOptions } from "./orders.js";
 export { bookToTicker, fetchTicker } from "./ticker.js";
+export {
+  computeOrderBookImbalance,
+  rankHyperliquidFundingExtremes,
+  summariseCandleRange,
+  summariseCrossExchangeSpread,
+  type CandleRangeSummary,
+  type CrossExchangeSpreadSummary,
+  type HyperliquidFundingSummary,
+  type OrderBookImbalance,
+  type VenueLatencyPoint,
+  type VenuePricePoint,
+} from "./analytics.js";
 export * from "./types.js";

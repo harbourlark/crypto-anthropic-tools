@@ -116,6 +116,24 @@ const toolResults = await handleToolUseBlocks(response.content, tools);
 
 Every exchange call goes through a Siebly SDK. There are no hardcoded REST or WebSocket URLs and no raw `fetch()` calls, so endpoint changes and request signing stay inside the maintained SDKs.
 
+## Analytics helpers (`crypto-anthropic-tools/analytics`)
+
+Every market data tool attaches a structured `summary` (or `imbalance` on order books) to its JSON tool result so Claude does not need to hand-calculate cross-exchange spreads, book imbalance, or funding totals. You can also import the pure zero-network analytics functions directly from `crypto-anthropic-tools/analytics`:
+
+- `summariseCrossExchangeSpread(tickers)`: cheapest ask venue, richest bid venue, tightest spread venue, median mid price, cross-venue spread (bps), and latency summary.
+- `computeOrderBookImbalance(book, depth)`: top-N bid/ask notional USD, normalised imbalance ratio (`-1` to `1`), weighted mid price, and top spread (bps).
+- `rankHyperliquidFundingExtremes(perps, limit)`: top positive and negative annualised funding markets, aggregate open interest USD, and 24h notional volume.
+- `summariseCandleRange(candles)`: period open/high/low/close, percentage return, total volume, and typical price.
+
+## Testing & CI
+
+```bash
+npm run typecheck
+npm run build
+npm test          # zero-network node:test unit suite
+npm run smoke     # live zero-key mainnet check across all 10 exchanges
+```
+
 ## Options
 
 `createCryptoAnthropicTools(options?: CryptoAnthropicToolsOptions)` returns an array of runnable `betaZodTool` tools.

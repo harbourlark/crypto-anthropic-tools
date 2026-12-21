@@ -52,7 +52,7 @@ let candleOk = 0;
 for (const exchange of ALL_EXCHANGES) {
   try {
     const res = await call(tools, "get_crypto_candles", { exchange, symbol: "BTC", interval: "1h", limit: 3 });
-    const ok = res.candles.length > 0 && res.candles.every((c: { close: number }) => c.close > 0);
+    const ok = res.candles.length > 0 && res.candles.every((c: { close: number }) => c.close > 0) && res.summary?.candleCount === res.candles.length;
     if (ok) candleOk++;
     check("candles " + exchange, ok, res.candles.length + " candles, last close " + res.candles.at(-1)?.close);
   } catch (err) {
@@ -83,6 +83,11 @@ const hlA = getPublicClient("hyperliquid");
 const hlB = getPublicClient("hyperliquid");
 clearClientCache();
 const hlC = getPublicClient("hyperliquid");
+const hlBook = await call(tools, "get_crypto_orderbook", { exchange: "hyperliquid", symbol: "BTC", depth: 5 });
+check("orderbook imbalance", typeof hlBook.imbalance?.imbalanceRatio === "number" && hlBook.imbalance.bidNotionalUsd > 0 && hlBook.imbalance.askNotionalUsd > 0, "ratio=" + hlBook.imbalance?.imbalanceRatio);
+check("ticker summary", ticker.summary?.venueCount >= 8 && ticker.summary?.cheapestAsk?.price > 0 && ticker.summary?.richestBid?.price > 0, "venues=" + ticker.summary?.venueCount + " medianMid=" + ticker.summary?.medianMidPrice);
+check("funding summary", funding.summary?.marketCount === funding.perps.length && funding.summary?.totalOpenInterestUsd > 0, "markets=" + funding.summary?.marketCount + " oiUsd=" + Math.round(funding.summary?.totalOpenInterestUsd ?? 0));
+
 check("client cache reuse + clear", hlA === hlB && hlA !== hlC, "reuses cached instance and resets on clearClientCache()");
 
 const dedupe = createCryptoAnthropicTools({ exchanges: ["hyperliquid", "hyperliquid", "binance"], includeOrderTool: false });

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0 - 2026-12-21
+
+- Added pure zero-network analytics module (`src/analytics.ts`, exported from both root and `crypto-anthropic-tools/analytics` subpath): `summariseCrossExchangeSpread`, `computeOrderBookImbalance`, `rankHyperliquidFundingExtremes`, and `summariseCandleRange`.
+- Enriched `get_crypto_ticker`, `get_crypto_orderbook`, `get_crypto_candles`, and `get_hyperliquid_funding` tool outputs with structured `summary` and `imbalance` fields alongside existing response payloads (non-breaking).
+- Added a zero-network `node:test` unit test suite (`test/analytics-and-tools.test.mjs`) wired into `npm test`, `prepublishOnly`, and GitHub Actions CI (`.github/workflows/ci.yml`, Node 20 & 22).
+- Expanded `npm run smoke` to verify live mainnet `summary` and `imbalance` outputs across all 10 active Siebly SDKs.
+
 ## 0.1.1 - 2026-12-21
 
 - Added `src/clients.ts` lazy per-exchange Siebly REST client cache (`getPublicClient`, `getHtxFuturesClient`, `clearClientCache`) replacing per-call client instantiation in order books, candles, markets and orders.
