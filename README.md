@@ -1,5 +1,12 @@
 # crypto-anthropic-tools
 
+[![npm smoke](https://img.shields.io/badge/smoke-live%20mainnet%2010%2F10-brightgreen)](#verification)
+[![Node.js >= 20](https://img.shields.io/badge/node-%3E%3D20-brightgreen)](https://nodejs.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.9-blue)](https://www.typescriptlang.org/)
+[![Anthropic SDK](https://img.shields.io/badge/%40anthropic--ai%2Fsdk-tool%20use-orange)](https://github.com/anthropics/anthropic-sdk-typescript)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
+
+
 Anthropic Claude SDK (`@anthropic-ai/sdk`) TypeScript tools for live crypto market data, Hyperliquid perpetual funding rates, order books, OHLCV candles, instrument metadata, and guarded limit orders across 10 exchanges.
 
 Built on the [Siebly](https://siebly.io) exchange SDKs ([docs.siebly.com](https://docs.siebly.com/)). Zero API keys are needed for market data.
@@ -87,19 +94,113 @@ const response = await client.messages.create({
 const toolResults = await handleToolUseBlocks(response.content, tools);
 ```
 
+## Architecture
+
+```
+ Claude (client.beta.messages.toolRunner / client.messages.create)
+                     |
+           tool_use / tool_result
+                     |
+     createCryptoAnthropicTools(options)   <- MarketToolOptions + PlaceLimitOrderOptions
+                     |
+   validation.ts (symbols, exchanges, bounds, timeouts, guardrails)
+                     |
+   clients.ts (lazy cached Siebly REST clients, one per exchange)
+                     |
+ +-------------+---------+----------+---------+------------+
+ | @siebly/hyperliquid-api | binance | bybit-api | okx-api  |
+ | bitget-api | kucoin-api | gateio-api | coinbase-api      |
+ | @siebly/kraken-api | @siebly/htx-api                    |
+ +---------------------------------------------------------+
+```
+
+Every exchange call goes through a Siebly SDK. There are no hardcoded REST or WebSocket URLs and no raw `fetch()` calls, so endpoint changes and request signing stay inside the maintained SDKs.
+
+## Options
+
+`createCryptoAnthropicTools(options?: CryptoAnthropicToolsOptions)` returns an array of runnable `betaZodTool` tools.
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `exchanges` | `ExchangeId[]` | all 10 | Default exchanges when a tool call omits `exchanges`. Duplicates are removed and unknown ids are rejected. |
+| `timeoutMs` | `number` | `12000` | Per-exchange network timeout for market data tools. Must be positive. |
+| `includeOrderTool` | `boolean` | `true` | Set `false` for a read-only toolset (5 tools). |
+| `credentials` | `ExchangeCredentials` | none | Per-exchange keys, only used when `dryRun: false`. |
+| `maxNotionalUsd` | `number` | `100` | Hard cap on order notional in USD. |
+| `maxDistanceFromMidBps` | `number` | `1000` | Rejects limit prices further than this from the live mid. |
+
+```ts
+const tools = createCryptoAnthropicTools({
+  exchanges: ["hyperliquid", "binance", "kraken"],
+  timeoutMs: 8000,
+  includeOrderTool: false,
+});
+```
+
+## API reference
+
+| Export | Description |
+| --- | --- |
+| `createCryptoAnthropicTools(options?)` | Full toolset for `toolRunner()`. |
+| `createTickerTool`, `createOrderBookTool`, `createCandlesTool`, `createMarketsTool`, `createHyperliquidFundingTool` | Individual market data tools, each accepting `MarketToolOptions`. |
+| `createLimitOrderTool(options?)` | Guarded, dry-run-by-default limit order tool. |
+| `toStandardTools(tools)` | Converts tools to `Anthropic.Tool[]` for `client.messages.create()`. |
+| `handleToolUseBlocks(blocks, tools)` | Runs `tool_use` blocks and returns `tool_result` blocks (errors become `is_error: true`). |
+| `runCryptoClaudeAgent(client, prompt, options?)` | One-call helper around `client.beta.messages.toolRunner()`. |
+| `getPublicClient(exchange)`, `getHtxFuturesClient()`, `clearClientCache()` | Lazy Siebly REST client cache. Clients are created on first use and reused. |
+| `fetchTicker`, `fetchExchangeOrderBook`, `fetchCandles`, `fetchMarkets`, `inspectBase`, `searchMarkets`, `fetchHyperliquidPerps` | Plain data helpers, usable without Claude. |
+| `placeLimitOrder`, `prepareLimitOrder`, `submitPreparedOrder` | Order helpers with the same guardrails. |
+| `assertSymbol`, `assertExchange`, `resolveExchanges`, `assertRange`, `assertPositive`, `withTimeout` | Validation helpers. |
+
+## Verification
+
+```bash
+npm run typecheck && npm run build && npm run smoke && npm pack --dry-run
+```
+
+`npm run smoke` needs no keys. It checks live mainnet tickers and candles on all 10 exchanges, order books, market lookup, Hyperliquid funding, dry-run orders, client cache reuse, exchange deduplication, and rejection of blank symbols, unknown exchanges, bad limits, bad timeouts, missing credentials, notional caps and price-distance guardrails.
+
 ## API key security
 
 Market data tools require no exchange credentials. If you enable live order placement via `prepare_or_place_limit_order`:
 
 - Always restrict exchange API keys with strict IP whitelists.
-- Grant only the minimum permissions required for your workflow (never enable withdrawals).
-- On Hyperliquid, use a dedicated API/agent wallet rather than your main wallet private key.
+- Grant only the minimum permissions required for your workflow (trade only, never withdrawals).
+- On Hyperliquid, use a dedicated API (agent) wallet rather than your main wallet private key. See [docs.siebly.com/hyperliquid/](https://docs.siebly.com/hyperliquid/).
 - Keep `dryRun: true` and set conservative `maxNotionalUsd` caps while testing.
+- Load secrets from environment variables or a secrets manager and never commit them.
 
-## Links
+See [SECURITY.md](./SECURITY.md) for reporting issues.
 
-- Website: [siebly.io](https://siebly.io) / [siebly.com](https://siebly.com)
-- Documentation: [docs.siebly.com](https://docs.siebly.com/) and [Hyperliquid SDK docs](https://docs.siebly.com/hyperliquid/)
+## Troubleshooting
+
+- **`Unknown exchange "x"`**: use one of `hyperliquid`, `binance`, `bybit`, `okx`, `bitget`, `kucoin`, `gateio`, `coinbase`, `kraken`, `htx`.
+- **`symbol must be a non-empty asset symbol`**: pass a base asset such as `BTC`. Suffixes like `USDT` or `-PERP` are stripped for you.
+- **`timed out after`**: one exchange was slow; other results still return in `tickers`, and failures appear in `errors`. Raise `timeoutMs` if needed.
+- **`No credentials configured for <exchange>`**: pass keys via `createCryptoAnthropicTools({ credentials })`, or keep `dryRun` on.
+- **Geo-restricted responses**: some exchanges limit access by region. Pass a smaller `exchanges` list.
+
+## Siebly SDKs and docs
+
+- Hyperliquid: [`@siebly/hyperliquid-api`](https://github.com/sieblyio/hyperliquid-api) - [docs.siebly.com/hyperliquid/](https://docs.siebly.com/hyperliquid/)
+- Binance: [`binance`](https://github.com/sieblyio/binance) - [siebly.io](https://siebly.io)
+- Bybit: [`bybit-api`](https://github.com/sieblyio/bybit-api) - [siebly.com](https://siebly.com)
+- OKX: [`okx-api`](https://github.com/sieblyio/okx-api) - [docs.siebly.com](https://docs.siebly.com/)
+- Bitget: [`bitget-api`](https://github.com/sieblyio/bitget-api) - [siebly.io](https://siebly.io)
+- KuCoin: [`kucoin-api`](https://github.com/sieblyio/kucoin-api) - [siebly.com](https://siebly.com)
+- Gate: [`gateio-api`](https://github.com/sieblyio/gateio-api) - [docs.siebly.com](https://docs.siebly.com/)
+- Coinbase: [`coinbase-api`](https://github.com/sieblyio/coinbase-api) - [siebly.io](https://siebly.io)
+- Kraken: [`@siebly/kraken-api`](https://github.com/sieblyio/kraken-api) - [siebly.com](https://siebly.com)
+- HTX: [`@siebly/htx-api`](https://github.com/sieblyio/htx-api) - [docs.siebly.com](https://docs.siebly.com/)
+
+## Related projects
+
+- [crypto-mastra-tools](https://github.com/harbourlark/crypto-mastra-tools) - the same 10-exchange toolset for Mastra agents.
+- [Siebly](https://siebly.io) - open-source TypeScript and JavaScript SDKs for crypto exchange APIs ([siebly.com](https://siebly.com), [docs.siebly.com](https://docs.siebly.com/)).
+
+## Contributing
+
+See [CONTRIBUTING.md](./CONTRIBUTING.md) and [CHANGELOG.md](./CHANGELOG.md).
 
 ## License
 

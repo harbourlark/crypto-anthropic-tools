@@ -1,7 +1,8 @@
 {
   "name": "crypto-anthropic-tools",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Anthropic Claude SDK (@anthropic-ai/sdk) TypeScript tools for live crypto market data, Hyperliquid funding, and guarded orders across 10 exchanges via Siebly SDKs",
+  "author": "harbourlark",
   "type": "module",
   "license": "MIT",
   "main": "./dist/index.js",
@@ -10,15 +11,23 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
-    }
+    },
+    "./package.json": "./package.json"
   },
   "files": [
-    "dist"
+    "dist",
+    "!dist/examples",
+    "README.md",
+    "LICENSE",
+    "SECURITY.md",
+    "CONTRIBUTING.md",
+    "CHANGELOG.md"
   ],
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit",
-    "smoke": "tsc && node dist/examples/smoke.js"
+    "smoke": "tsc && node dist/examples/smoke.js",
+    "prepublishOnly": "npm run typecheck && npm run build"
   },
   "engines": {
     "node": ">=20.0.0"
@@ -36,12 +45,24 @@
     "claude",
     "anthropic-sdk",
     "claude-tools",
+    "claude-agent",
     "tool-use",
     "ai-agents",
+    "llm-tools",
     "typescript",
+    "javascript",
     "crypto",
+    "crypto-exchange-api",
+    "crypto-trading",
+    "trading-bot",
     "hyperliquid",
+    "hyperliquid-api",
+    "hyperliquid-sdk",
+    "hyperliquid-typescript-sdk",
+    "hyperliquid-javascript-sdk",
     "binance",
+    "binance-api",
+    "binance-typescript-sdk",
     "bybit",
     "okx",
     "bitget",

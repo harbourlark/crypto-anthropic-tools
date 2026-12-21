@@ -1,97 +1,110 @@
-import type Anthropic from "@anthropic-ai/sdk";
 import {
+  ALL_EXCHANGES,
+  clearClientCache,
   createCryptoAnthropicTools,
-  handleToolUseBlocks,
+  fetchCandles,
+  fetchExchangeOrderBook,
+  getPublicClient,
+  placeLimitOrder,
   toStandardTools,
-  type HyperliquidPerpSnapshot,
+  type AnyCryptoAnthropicTool,
+  type ExchangeId,
 } from "../index.js";
 
-async function main() {
-  const tools = createCryptoAnthropicTools();
-  const standardTools = toStandardTools(tools);
-  console.log(`[1/7] Tools registered: ${standardTools.length} (${standardTools.map((t) => t.name).join(", ")})`);
-
-  const byName = new Map(tools.map((t) => [t.name, t]));
-  const callTool = async (name: string, input: Record<string, unknown>) => {
-    const tool = byName.get(name);
-    if (!tool) throw new Error(`Missing tool ${name}`);
-    const parsed = tool.parse(input);
-    const raw = await tool.run(parsed as never);
-    return JSON.parse(typeof raw === "string" ? raw : JSON.stringify(raw));
-  };
-
-  const tickerRes = await callTool("get_crypto_ticker", { symbol: "BTC" });
-  console.log(
-    `[2/7] get_crypto_ticker BTC: ${tickerRes.tickers.length}/10 exchanges ok, ${tickerRes.errors.length} errors`,
-  );
-  if (tickerRes.errors.length > 0) {
-    console.log("      errors:", tickerRes.errors);
+// Zero-key live mainnet smoke run. No API keys are read and no orders are sent.
+let failures = 0;
+function check(label: string, ok: boolean, detail: string): void {
+  if (!ok) failures++;
+  console.log((ok ? "PASS " : "FAIL ") + label + " - " + detail);
+}
+function message(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+async function checkRejects(label: string, fn: () => Promise<unknown>): Promise<void> {
+  try {
+    await fn();
+    check(label, false, "expected rejection");
+  } catch (err) {
+    check(label, true, message(err));
   }
-
-  const bookRes = await callTool("get_crypto_orderbook", {
-    exchange: "hyperliquid",
-    symbol: "ETH",
-    depth: 5,
-  });
-  console.log(
-    `[3/7] get_crypto_orderbook hyperliquid ETH: mid=$${bookRes.midPrice.toFixed(2)}, spread=${bookRes.spreadBps.toFixed(3)} bps (${bookRes.bids.length} bids, ${bookRes.asks.length} asks)`,
-  );
-
-  const candlesRes = await callTool("get_crypto_candles", {
-    exchange: "hyperliquid",
-    symbol: "BTC",
-    interval: "1h",
-    limit: 12,
-  });
-  const latestBtcClose: number = candlesRes.candles.at(-1)?.close ?? 50000;
-  console.log(
-    `[4/7] get_crypto_candles hyperliquid BTC 1h: ${candlesRes.candles.length} bars, latest close=$${latestBtcClose}`,
-  );
-
-  const marketsRes = await callTool("get_crypto_markets", {
-    base: "BTC",
-    exchanges: ["hyperliquid", "binance", "bybit", "kraken", "htx"],
-  });
-  console.log(
-    `[5/7] get_crypto_markets BTC (5 exchanges): ${marketsRes.markets.length} markets returned`,
-  );
-
-  const fundingRes: { perps: HyperliquidPerpSnapshot[] } = await callTool("get_hyperliquid_funding", {
-    coins: ["BTC", "ETH", "SOL"],
-  });
-  console.log(
-    `[6/7] get_hyperliquid_funding BTC/ETH/SOL: ${fundingRes.perps.map((p) => `${p.coin}=${(p.fundingRate1h * 100).toFixed(4)}%/h (${p.fundingRateAnnualisedPct.toFixed(2)}% ann)`).join(", ")}`,
-  );
-
-  const mockBlocks: Anthropic.ContentBlock[] = [
-    {
-      type: "tool_use",
-      id: "toolu_smoke_order_1",
-      caller: { type: "direct" },
-      name: "prepare_or_place_limit_order",
-      input: {
-        exchange: "hyperliquid",
-        symbol: "BTC",
-        side: "buy",
-        size: 0.001,
-        price: Math.round(latestBtcClose * 0.99),
-        dryRun: true,
-      },
-    },
-  ];
-  const results = await handleToolUseBlocks(mockBlocks, tools);
-  const first = results[0];
-  if (!first || first.is_error) {
-    throw new Error(`handleToolUseBlocks failed: ${JSON.stringify(first)}`);
-  }
-  const orderRes = JSON.parse(typeof first.content === "string" ? first.content : "{}");
-  console.log(
-    `[7/7] handleToolUseBlocks dry-run order: submitted=${Boolean(orderRes.submitted)}, market=${orderRes.market ?? "ok"}, notionalUsd=${orderRes.notionalUsd ?? "n/a"}`,
-  );
-  console.log("ALL 7 SMOKE CHECKS PASSED.");
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Json = any;
+async function call(tools: readonly AnyCryptoAnthropicTool[], name: string, input: Record<string, unknown>): Promise<Json> {
+  const tool = tools.find((t) => t.name === name);
+  if (!tool) throw new Error("Missing tool " + name);
+  const raw = await tool.run(tool.parse(input) as never);
+  return JSON.parse(typeof raw === "string" ? raw : JSON.stringify(raw));
+}
+
+const tools = createCryptoAnthropicTools();
+const standard = toStandardTools(tools);
+check("tools registered", standard.length === 6, standard.map((t) => t.name).join(", "));
+
+// 1. Live mainnet checks across all 10 exchanges
+const ticker = await call(tools, "get_crypto_ticker", { symbol: "BTC" });
+for (const t of ticker.tickers) check("ticker " + t.exchange, t.midPrice > 0, t.market + " mid " + t.midPrice + " spread " + t.spreadBps + " bps");
+for (const e of ticker.errors) check("ticker " + e.exchange, false, e.message);
+console.log("get_crypto_ticker: " + ticker.tickers.length + "/" + ALL_EXCHANGES.length + " exchanges");
+
+let candleOk = 0;
+for (const exchange of ALL_EXCHANGES) {
+  try {
+    const res = await call(tools, "get_crypto_candles", { exchange, symbol: "BTC", interval: "1h", limit: 3 });
+    const ok = res.candles.length > 0 && res.candles.every((c: { close: number }) => c.close > 0);
+    if (ok) candleOk++;
+    check("candles " + exchange, ok, res.candles.length + " candles, last close " + res.candles.at(-1)?.close);
+  } catch (err) {
+    check("candles " + exchange, false, message(err));
+  }
+}
+console.log("get_crypto_candles: " + candleOk + "/" + ALL_EXCHANGES.length + " exchanges");
+
+for (const exchange of ["hyperliquid", "binance"] as const) {
+  const book = await call(tools, "get_crypto_orderbook", { exchange, symbol: "ETH", depth: 5 });
+  check("orderbook " + exchange, book.bids.length > 0 && book.asks.length > 0, book.market + " mid " + book.midPrice + " spread " + book.spreadBps + " bps");
+}
+
+const markets = await call(tools, "get_crypto_markets", { base: "BTC" });
+check("markets BTC", markets.markets.length > 0, markets.markets.length + " primary markets: " + markets.markets.map((m: { exchange: string; symbol: string }) => m.exchange + ":" + m.symbol).join(", "));
+
+const funding = await call(tools, "get_hyperliquid_funding", { coins: ["BTC", "ETH", "SOL"] });
+for (const p of funding.perps) check("funding " + p.coin, p.markPrice > 0, "mark " + p.markPrice + " funding " + p.fundingRateAnnualisedPct + "% APR OI " + p.openInterest);
+
+for (const exchange of ["hyperliquid", "binance"] as const) {
+  const mid: number = ticker.tickers.find((t: { exchange: string }) => t.exchange === exchange)?.midPrice ?? 0;
+  const order = await call(tools, "prepare_or_place_limit_order", { exchange, symbol: "BTC", side: "buy", size: 0.0002, price: Math.round(mid * 0.97) });
+  check("limit order dry run " + exchange, order.dryRun === true, "notional " + order.notionalUsd + " USD, " + order.distanceFromMidBps + " bps from mid");
+}
+
+// 2. Client cache, deduplication, validation and guardrail checks
+const hlA = getPublicClient("hyperliquid");
+const hlB = getPublicClient("hyperliquid");
+clearClientCache();
+const hlC = getPublicClient("hyperliquid");
+check("client cache reuse + clear", hlA === hlB && hlA !== hlC, "reuses cached instance and resets on clearClientCache()");
+
+const dedupe = createCryptoAnthropicTools({ exchanges: ["hyperliquid", "hyperliquid", "binance"], includeOrderTool: false });
+check("read-only toolset", dedupe.length === 5, dedupe.length + " tools without the order tool");
+const dedupeRes = await call(dedupe, "get_crypto_ticker", { symbol: "BTC" });
+check("exchange dedupe", dedupeRes.tickers.length === 2, "returned " + dedupeRes.tickers.length + " unique tickers");
+
+await checkRejects("reject blank symbol", () => fetchExchangeOrderBook("hyperliquid", "   ", 5));
+await checkRejects("reject unknown exchange", () => fetchExchangeOrderBook("unknown" as ExchangeId, "BTC", 5));
+await checkRejects("reject invalid candle limit", () => fetchCandles({ exchange: "hyperliquid", symbol: "BTC", limit: 0 }));
+await checkRejects("reject invalid timeoutMs", async () => createCryptoAnthropicTools({ timeoutMs: 0 }));
+await checkRejects("reject missing credentials", () =>
+  placeLimitOrder({ exchange: "binance", symbol: "BTC", side: "buy", size: 0.0002, price: Math.round((ticker.tickers[0]?.midPrice ?? 50_000) * 0.97), dryRun: false }),
+);
+
+const hlMid: number = ticker.tickers.find((t: { exchange: string }) => t.exchange === "hyperliquid")?.midPrice ?? 50_000;
+await checkRejects("reject notional cap", () =>
+  placeLimitOrder({ exchange: "hyperliquid", symbol: "BTC", side: "buy", size: 1, price: hlMid, dryRun: true }, { maxNotionalUsd: 100 }),
+);
+await checkRejects("reject distance guardrail", () =>
+  placeLimitOrder({ exchange: "hyperliquid", symbol: "BTC", side: "buy", size: 0.0001, price: Math.round(hlMid * 0.5), dryRun: true }),
+);
+
+console.log(failures === 0 ? "ALL PASS" : failures + " FAILED");
+if (failures > 0) process.exitCode = 1;
