@@ -1,5 +1,6 @@
 # crypto-anthropic-tools
 
+[![npm version](https://img.shields.io/npm/v/crypto-anthropic-tools.svg)](https://www.npmjs.com/package/crypto-anthropic-tools)
 [![npm smoke](https://img.shields.io/badge/smoke-live%20mainnet%2010%2F10-brightgreen)](#verification)
 [![Node.js >= 20](https://img.shields.io/badge/node-%3E%3D20-brightgreen)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9-blue)](https://www.typescriptlang.org/)
